@@ -47,4 +47,8 @@
         <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     </PropertyGroup>
 
+    <ItemGroup>
+        <None Include="../../assets/lib_icon.png" Pack="true" PackagePath="/" />
+    </ItemGroup>
+    
 </Project>
