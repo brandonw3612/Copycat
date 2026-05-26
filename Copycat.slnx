@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Copycat.Sample/Copycat.Sample.csproj" />
+  <Project Path="src/Copycat/Copycat.csproj" />
+</Solution>

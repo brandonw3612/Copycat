@@ -1,0 +1,68 @@
+name: Copycat NuGet Package Publish
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+    
+jobs:
+  build:
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+      
+      - name: Confifgure GO
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.3'
+          cache: true
+          
+      - name: Configure ZIG
+        uses: goto-bus-stop/setup-zig@v2.2.1
+          
+      - name: Compile GO as DLL (win-x64)
+        working-directory: src/copycat-go
+        run: |
+          mkdir -p ../Copycat/runtimes/win-x64/native
+          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../Copycat/runtimes/win-x64/native/copycat-go.dll main.go
+        env:
+          CGO_ENABLED: 1
+          GOOS: windows
+          GOARCH: amd64
+          
+      - name: Compile GO as DLL (win-arm64)
+        working-directory: src/copycat-go
+        run: |
+          mkdir -p ../Copycat/runtimes/win-arm64/native
+          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../Copycat/runtimes/win-arm64/native/copycat-go.dll main.go
+        env:
+          CGO_ENABLED: 1
+          GOOS: windows
+          GOARCH: arm64
+          CC: "zig cc -target aarch64-windows-gnu"
+          CXX: "zig c++ -target aarch64-windows-gnu"
+          
+      - name: Configure .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+          
+      - name: Compile and Pack .NET NuGet
+        working-directory: src/Copycat
+        run: dotnet pack -c Release -o ../../artifacts
+      
+      - name: Upload NuGet artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Copycat-Nuget-Package
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+      
+      - name: Publish NuGet Package
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: dotnet nuget push artifacts/*.nupkg -k ${{ secrets.NUGET_API_KEY }} -s https://api.nuget.org/v3/index.json --skip-duplicate

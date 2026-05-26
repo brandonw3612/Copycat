@@ -1,0 +1,50 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+    
+    <PropertyGroup>
+        <IsAotCompatible>true</IsAotCompatible>
+        <OutputPath>../../build/Copycat/$(Configuration)</OutputPath>
+    </PropertyGroup>
+    
+    <ItemGroup>
+        <None Include="runtimes/win-x64/native/copycat-go.dll"
+              Pack="true"
+              PackagePath="runtimes/win-x64/native/" />
+        <None Include="runtimes/win-arm64/native/copycat-go.dll"
+              Pack="true"
+              PackagePath="runtimes/win-arm64/native/" />
+        <None Update="runtimes/win-x64/native/copycat-go.dll">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+        <None Update="runtimes/win-arm64/native/copycat-go.dll">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+    </ItemGroup>
+    
+    <PropertyGroup>
+        <PackageId>ProjectCirrus.Copycat</PackageId>
+        <Title>Copycat</Title>
+        <Version>0.1.0</Version>
+        <Authors>Project Cirrus</Authors>
+        <Product>Copycat</Product>
+        <IncludeSymbols>true</IncludeSymbols>
+        <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <PackageIcon>lib_icon.png</PackageIcon>
+        <Description>
+            A NativeAOT-compatible .NET library for capturing specific network traffic using a Go-based MITM proxy server.
+        </Description>
+        <Copyright>Copyright (c) Project Cirrus 2026</Copyright>
+        <PackageProjectUrl>https://github.com/ProjectCirrus/Copycat</PackageProjectUrl>
+        <RepositoryType>git</RepositoryType>
+        <RepositoryUrl>https://github.com/ProjectCirrus/Copycat</RepositoryUrl>
+        <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    </PropertyGroup>
+
+</Project>
