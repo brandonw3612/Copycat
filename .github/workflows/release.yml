@@ -1,0 +1,294 @@
+name: Release (NuGet & Swift)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Resolve Release Version
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+  build-nuget:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Configure Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.3'
+          cache: true
+
+      - name: Configure Zig
+        uses: goto-bus-stop/setup-zig@v2.2.1
+
+      - name: Compile Go as DLL (win-x64)
+        working-directory: src/copycat-go
+        run: |
+          mkdir -p ../Copycat/runtimes/win-x64/native
+          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../Copycat/runtimes/win-x64/native/copycat-go.dll main.go
+        env:
+          CGO_ENABLED: 1
+          GOOS: windows
+          GOARCH: amd64
+
+      - name: Compile Go as DLL (win-arm64)
+        working-directory: src/copycat-go
+        run: |
+          mkdir -p ../Copycat/runtimes/win-arm64/native
+          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../Copycat/runtimes/win-arm64/native/copycat-go.dll main.go
+        env:
+          CGO_ENABLED: 1
+          GOOS: windows
+          GOARCH: arm64
+          CC: "zig cc -target aarch64-windows-gnu"
+          CXX: "zig c++ -target aarch64-windows-gnu"
+
+      - name: Configure .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Pack .NET NuGet
+        working-directory: src/Copycat
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          REPO_URL: https://github.com/${{ github.repository }}
+        run: |
+          dotnet pack -c Release -o ../../artifacts \
+            "-p:Version=${RELEASE_VERSION}" \
+            "-p:RepositoryUrl=${REPO_URL}"
+
+      - name: Upload NuGet Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-artifacts
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+
+  build-swift:
+    needs: prepare
+    runs-on: macos-latest
+    outputs:
+      checksum: ${{ steps.checksum.outputs.value }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Configure Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.3'
+          cache: true
+
+      - name: Build CopycatCore.xcframework (macOS arm64)
+        run: |
+          chmod +x scripts/build-xcframework.sh
+          ./scripts/build-xcframework.sh --zip
+
+      - name: Run Swift Package Tests
+        env:
+          COPYCAT_LOCAL_BINARY: '1'
+        run: swift test
+
+      - name: Compute SwiftPM Checksum
+        id: checksum
+        run: |
+          CHECKSUM="$(swift package compute-checksum artifacts/CopycatCore.xcframework.zip)"
+          echo "value=${CHECKSUM}" >> "$GITHUB_OUTPUT"
+          echo "$CHECKSUM" > artifacts/CopycatCore.xcframework.zip.checksum
+          echo "SwiftPM checksum: ${CHECKSUM}"
+
+      - name: Upload Swift Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: swift-artifacts
+          path: |
+            artifacts/CopycatCore.xcframework.zip
+            artifacts/CopycatCore.xcframework.zip.checksum
+
+  release:
+    needs: [ prepare, build-nuget, build-swift ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download NuGet Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: nuget-artifacts
+          path: release-artifacts
+
+      - name: Download Swift Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: swift-artifacts
+          path: release-artifacts
+
+      - name: Update Package.swift and Copycat.csproj
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CHECKSUM: ${{ needs.build-swift.outputs.checksum }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          checksum = os.environ["CHECKSUM"]
+          repo = os.environ["REPO"]
+
+          url = f"https://github.com/{repo}/releases/download/{tag}/CopycatCore.xcframework.zip"
+
+          pkg = Path("Package.swift")
+          pkg_text = pkg.read_text(encoding="utf-8")
+          pkg_text, n1 = re.subn(
+              r'^let releaseURL = ".*"$',
+              f'let releaseURL = "{url}"',
+              pkg_text,
+              flags=re.MULTILINE,
+          )
+          pkg_text, n2 = re.subn(
+              r'^let releaseChecksum = ".*"$',
+              f'let releaseChecksum = "{checksum}"',
+              pkg_text,
+              flags=re.MULTILINE,
+          )
+          assert n1 == 1 and n2 == 1, f"Failed to update Package.swift ({n1}, {n2})"
+          pkg.write_text(pkg_text, encoding="utf-8")
+
+          csproj = Path("src/Copycat/Copycat.csproj")
+          csproj_text = csproj.read_text(encoding="utf-8")
+          csproj_text, n3 = re.subn(
+              r"<Version>[^<]+</Version>",
+              f"<Version>{version}</Version>",
+              csproj_text,
+              count=1,
+          )
+          assert n3 == 1, "Failed to update Copycat.csproj Version"
+          csproj.write_text(csproj_text, encoding="utf-8")
+          PY
+
+      - name: Commit Release Manifests and Update Tag
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ORIG_SHA: ${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add Package.swift src/Copycat/Copycat.csproj
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${TAG} [skip ci]"
+            git tag -f -a "${TAG}" -m "Release ${TAG}"
+            git push --force origin "refs/tags/${TAG}"
+
+            if git rev-parse -q --verify origin/main >/dev/null && [[ "$(git rev-parse origin/main)" == "$ORIG_SHA" ]]; then
+              git push origin HEAD:refs/heads/main || echo "::warning::Could not fast-forward main; tag ${TAG} was updated."
+            fi
+          fi
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CHECKSUM: ${{ needs.build-swift.outputs.checksum }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          NOTES=$(cat <<EOF
+          ## Copycat ${TAG}
+
+          ### Swift Package Manager (macOS arm64)
+          \`\`\`swift
+          .package(url: "https://github.com/${REPO}.git", from: "${VERSION}")
+          \`\`\`
+          - \`CopycatCore.xcframework.zip\` SHA256 checksum: \`${CHECKSUM}\`
+
+          ### .NET NuGet
+          - Package: \`ProjectCirrus.Copycat\` \`${VERSION}\` (\`.nupkg\` & \`.snupkg\` attached below)
+          EOF
+          )
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-artifacts/CopycatCore.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --clobber
+            gh release edit "${TAG}" --notes "${NOTES}"
+          else
+            RELEASE_ARGS=("${TAG}" release-artifacts/CopycatCore.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --title "${TAG}" --notes "${NOTES}")
+            if [[ "$PRERELEASE" == "true" ]]; then
+              RELEASE_ARGS+=(--prerelease)
+            fi
+            gh release create "${RELEASE_ARGS[@]}"
+          fi
+
+      - name: Configure .NET for NuGet Publish
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish NuGet to GitHub Packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          dotnet nuget add source \
+            --username "${ACTOR}" \
+            --password "${GITHUB_TOKEN}" \
+            --store-password-in-clear-text \
+            --name github \
+            "https://nuget.pkg.github.com/${OWNER}/index.json"
+          dotnet nuget push release-artifacts/*.nupkg --source github --skip-duplicate --no-symbols
+
+      - name: NuGet Login (Trusted Publishing)
+        if: secrets.NUGET_USER != '' || vars.NUGET_USER != ''
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER || vars.NUGET_USER }}
+
+      - name: Publish NuGet to nuget.org
+        if: steps.nuget-login.outputs.NUGET_API_KEY != ''
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push release-artifacts/*.nupkg \
+            --api-key "${NUGET_API_KEY}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate

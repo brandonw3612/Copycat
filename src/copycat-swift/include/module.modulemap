@@ -1,0 +1,4 @@
+module CopycatCore {
+    header "CopycatCore.h"
+    export *
+}
