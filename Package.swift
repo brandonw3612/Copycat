@@ -3,7 +3,7 @@ import Foundation
 import PackageDescription
 
 // Automatically updated by .github/workflows/release.yml when publishing a release.
-let releaseURL = "https://github.com/ProjectCirrus/Copycat/releases/download/v0.1.0/CopycatCore.xcframework.zip"
+let releaseURL = "https://github.com/ProjectCirrus/Copycat/releases/download/v0.2.0/CopycatCore.xcframework.zip"
 let releaseChecksum = ""
 
 let useLocalBinary =

@@ -30,7 +30,7 @@
     <PropertyGroup>
         <PackageId>ProjectCirrus.Copycat</PackageId>
         <Title>Copycat</Title>
-        <Version>0.1.0</Version>
+        <Version>0.2.0</Version>
         <Authors>Project Cirrus</Authors>
         <Product>Copycat</Product>
         <IncludeSymbols>true</IncludeSymbols>
