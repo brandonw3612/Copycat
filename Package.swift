@@ -4,7 +4,7 @@ import PackageDescription
 
 // Automatically updated by .github/workflows/release.yml when publishing a release.
 let releaseURL = "https://github.com/brandonw3612/Copycat/releases/download/v1.0.0/CCopycat.xcframework.zip"
-let releaseChecksum = ""
+let releaseChecksum = "fb416995ba9b9541b77f3e38151847dc65d4e32899282046b42dc10fd9639515"
 
 let useLocalBinary =
     ProcessInfo.processInfo.environment["COPYCAT_LOCAL_BINARY"] == "1" || releaseChecksum.isEmpty
