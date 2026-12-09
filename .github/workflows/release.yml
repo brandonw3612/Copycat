@@ -110,7 +110,7 @@ jobs:
           go-version: '1.26.3'
           cache: true
 
-      - name: Build CopycatCore.xcframework (macOS arm64)
+      - name: Build CCopycat.xcframework (macOS arm64)
         run: |
           chmod +x scripts/build-xcframework.sh
           ./scripts/build-xcframework.sh --zip
@@ -123,9 +123,9 @@ jobs:
       - name: Compute SwiftPM Checksum
         id: checksum
         run: |
-          CHECKSUM="$(swift package compute-checksum artifacts/CopycatCore.xcframework.zip)"
+          CHECKSUM="$(swift package compute-checksum artifacts/CCopycat.xcframework.zip)"
           echo "value=${CHECKSUM}" >> "$GITHUB_OUTPUT"
-          echo "$CHECKSUM" > artifacts/CopycatCore.xcframework.zip.checksum
+          echo "$CHECKSUM" > artifacts/CCopycat.xcframework.zip.checksum
           echo "SwiftPM checksum: ${CHECKSUM}"
 
       - name: Upload Swift Artifacts
@@ -133,8 +133,8 @@ jobs:
         with:
           name: swift-artifacts
           path: |
-            artifacts/CopycatCore.xcframework.zip
-            artifacts/CopycatCore.xcframework.zip.checksum
+            artifacts/CCopycat.xcframework.zip
+            artifacts/CCopycat.xcframework.zip.checksum
 
   release:
     needs: [ prepare, build-nuget, build-swift ]
@@ -173,7 +173,7 @@ jobs:
           checksum = os.environ["CHECKSUM"]
           repo = os.environ["REPO"]
 
-          url = f"https://github.com/{repo}/releases/download/{tag}/CopycatCore.xcframework.zip"
+          url = f"https://github.com/{repo}/releases/download/{tag}/CCopycat.xcframework.zip"
 
           pkg = Path("Package.swift")
           pkg_text = pkg.read_text(encoding="utf-8")
@@ -239,7 +239,7 @@ jobs:
           \`\`\`swift
           .package(url: "https://github.com/${REPO}.git", from: "${VERSION}")
           \`\`\`
-          - \`CopycatCore.xcframework.zip\` SHA256 checksum: \`${CHECKSUM}\`
+          - \`CCopycat.xcframework.zip\` SHA256 checksum: \`${CHECKSUM}\`
 
           ### .NET NuGet
           - Package: \`ProjectCirrus.Copycat\` \`${VERSION}\` (\`.nupkg\` & \`.snupkg\` attached below)
@@ -247,10 +247,10 @@ jobs:
           )
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-artifacts/CopycatCore.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --clobber
+            gh release upload "${TAG}" release-artifacts/CCopycat.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --clobber
             gh release edit "${TAG}" --notes "${NOTES}"
           else
-            RELEASE_ARGS=("${TAG}" release-artifacts/CopycatCore.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --title "${TAG}" --notes "${NOTES}")
+            RELEASE_ARGS=("${TAG}" release-artifacts/CCopycat.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --title "${TAG}" --notes "${NOTES}")
             if [[ "$PRERELEASE" == "true" ]]; then
               RELEASE_ARGS+=(--prerelease)
             fi

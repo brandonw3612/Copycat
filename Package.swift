@@ -9,14 +9,14 @@ let releaseChecksum = "37691853984fb2bcd0a91bbafb1660c38c9e01ec62e5403b1cf99984b
 let useLocalBinary =
     ProcessInfo.processInfo.environment["COPYCAT_LOCAL_BINARY"] == "1" || releaseChecksum.isEmpty
 
-let copycatCoreTarget: Target =
+let cCopycatTarget: Target =
     useLocalBinary
     ? .binaryTarget(
-        name: "CopycatCore",
-        path: "build/CopycatCore.xcframework"
+        name: "CCopycat",
+        path: "build/CCopycat.xcframework"
     )
     : .binaryTarget(
-        name: "CopycatCore",
+        name: "CCopycat",
         url: releaseURL,
         checksum: releaseChecksum
     )
@@ -33,10 +33,10 @@ let package = Package(
         ),
     ],
     targets: [
-        copycatCoreTarget,
+        cCopycatTarget,
         .target(
             name: "Copycat",
-            dependencies: ["CopycatCore"],
+            dependencies: ["CCopycat"],
             path: "src/copycat-swift/Sources/Copycat",
             linkerSettings: [
                 .linkedFramework("Security"),

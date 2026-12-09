@@ -12,7 +12,7 @@ public enum CopycatError: Error, LocalizedError, Sendable, Equatable {
         case .startFailed:
             return "Failed to start Go proxy or setup CA certificate."
         case .invalidPayload:
-            return "Received an empty or invalid UTF-8 payload from CopycatCore."
+            return "Received an empty or invalid UTF-8 payload from CCopycat."
         case .decodingFailed(let detail):
             return "Failed to decode captured headers JSON: \(detail)"
         case .certificateNotFound(let url):

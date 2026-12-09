@@ -1,4 +1,4 @@
-module CopycatCore {
-    header "CopycatCore.h"
+module CCopycat {
+    header "CCopycat.h"
     export *
 }

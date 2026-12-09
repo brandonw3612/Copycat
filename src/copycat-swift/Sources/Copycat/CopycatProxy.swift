@@ -1,5 +1,5 @@
 import Foundation
-import CopycatCore
+import CCopycat
 
 private final class ActiveProxyRegistry: @unchecked Sendable {
     static let shared = ActiveProxyRegistry()

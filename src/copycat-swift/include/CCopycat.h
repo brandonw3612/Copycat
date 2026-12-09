@@ -1,5 +1,5 @@
-#ifndef COPYCAT_CORE_H
-#define COPYCAT_CORE_H
+#ifndef CCOPYCAT_H
+#define CCOPYCAT_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,4 +15,4 @@ extern void StopProxy(void);
 }
 #endif
 
-#endif /* COPYCAT_CORE_H */
+#endif /* CCOPYCAT_H */
