@@ -41,13 +41,20 @@ final class CopycatTests: XCTestCase {
         }
     }
 
+    func testSidecarExecutableResolutionFromFramework() throws {
+        let proxy = CopycatProxy()
+        let helperURL = try proxy.resolveExecutableURL()
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helperURL.path))
+        XCTAssertEqual(helperURL.lastPathComponent, "copycat")
+    }
+
     func testProxyLifecycleAndEndToEndCapture() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("copycat-tests-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let proxy = CopycatProxy(certificateDirectory: tempDir)
-        let capturedExpectation = expectation(description: "Proxy captures decrypted /eapi/ payload")
+        let capturedExpectation = expectation(description: "Sidecar captures decrypted /eapi/ payload")
 
         final class Box: @unchecked Sendable {
             var captured: CapturedHeaders?
@@ -68,8 +75,8 @@ final class CopycatTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: proxy.caCertificateURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: proxy.caPrivateKeyURL.path))
 
-        // Build an AES-128-ECB encrypted payload matching src/copycat-go/main.go
-        let innerHeader = #"{"os":"osx","appver":"1.2.3"}"#
+        // Build an AES-128-ECB encrypted payload matching internal/proxy/eapi.go
+        let innerHeader = #"{"os":"osx","appver":"1.2.3","requestId":"1700000000_0001"}"#
         let payloadObject: [String: String] = ["header": innerHeader]
         let payloadJSON = try String(data: JSONSerialization.data(withJSONObject: payloadObject), encoding: .utf8)!
         let plainText = "/api/test-36cd479b6b5-\(payloadJSON)-36cd479b6b5-digest"
@@ -81,6 +88,8 @@ final class CopycatTests: XCTestCase {
             "Host: 127.0.0.1:1",
             "Cookie: MUSIC_U=unit-test-cookie; os=osx",
             "User-Agent: CopycatSwiftTest/1.0",
+            "Accept: */*",
+            "X-Extra-Noise: ignored",
             "Content-Type: application/x-www-form-urlencoded",
             "Content-Length: \(body.utf8.count)",
             "Connection: close",
@@ -95,9 +104,10 @@ final class CopycatTests: XCTestCase {
         let captured = try XCTUnwrap(box.captured)
         XCTAssertEqual(captured.eApiHeaders["os"]?.stringValue, "osx")
         XCTAssertEqual(captured.eApiHeaders["appver"]?.stringValue, "1.2.3")
+        XCTAssertNil(captured.eApiHeaders["requestId"], "volatile requestId should be stripped")
         XCTAssertEqual(captured.cookies["MUSIC_U"], "unit-test-cookie")
         XCTAssertEqual(captured.cookies["os"], "osx")
-        XCTAssertEqual(captured.headers["User-Agent"], "CopycatSwiftTest/1.0")
+        XCTAssertEqual(captured.headers, ["User-Agent": "CopycatSwiftTest/1.0"])
 
         proxy.stop()
         XCTAssertFalse(proxy.isRunning)
