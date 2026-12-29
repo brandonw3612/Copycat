@@ -5,23 +5,27 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO_SRC_DIR="$ROOT_DIR/src/copycat-go"
 INCLUDE_DIR="$ROOT_DIR/src/copycat-swift/include"
 BUILD_DIR="$ROOT_DIR/build/xcframework-work"
-OUTPUT_XCFRAMEWORK="$ROOT_DIR/build/CCopycat.xcframework"
+OUTPUT_XCFRAMEWORK="$ROOT_DIR/build/CopycatHelper.xcframework"
 ARTIFACTS_DIR="$ROOT_DIR/artifacts"
 
-FRAMEWORK_NAME="CCopycat"
-BUNDLE_IDENTIFIER="com.brandonw3612.CCopycat"
+FRAMEWORK_NAME="CopycatHelper"
+HELPER_BIN_NAME="copycat"
+BUNDLE_IDENTIFIER="com.brandonw3612.CopycatHelper"
 MACOS_MIN_VERSION="${MACOS_MIN_VERSION:-13.0}"
+COPYCAT_VERSION="${COPYCAT_VERSION:-dev}"
 CREATE_ZIP=0
 
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
-Builds CCopycat.xcframework (macOS arm64 dynamic framework) from src/copycat-go.
+Builds CopycatHelper.xcframework (macOS arm64 stub framework hosting the pure-Go
+copycat sidecar executable in Versions/A/Helpers/copycat).
 
 Options:
-  --zip       Also package artifacts/CCopycat.xcframework.zip and print SwiftPM checksum
-  -h, --help  Show this help message
+  --zip             Also package artifacts/CopycatHelper.xcframework.zip and print SwiftPM checksum
+  --version <ver>   Embed version string into copycat binary (default: dev)
+  -h, --help        Show this help message
 EOF
 }
 
@@ -30,6 +34,10 @@ while [[ $# -gt 0 ]]; do
         --zip)
             CREATE_ZIP=1
             shift
+            ;;
+        --version)
+            COPYCAT_VERSION="$2"
+            shift 2
             ;;
         -h|--help)
             usage
@@ -43,36 +51,50 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-rm -rf "$BUILD_DIR" "$OUTPUT_XCFRAMEWORK"
-mkdir -p "$BUILD_DIR/macos-arm64"
+rm -rf "$BUILD_DIR" "$OUTPUT_XCFRAMEWORK" "$ROOT_DIR/build/CCopycat.xcframework"
+mkdir -p "$BUILD_DIR/bin"
 
 CC_BIN="$(xcrun --sdk macosx --find clang)"
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
-CFLAGS="-isysroot ${SDK_PATH} -arch arm64 -mmacosx-version-min=${MACOS_MIN_VERSION}"
 INSTALL_NAME="@rpath/${FRAMEWORK_NAME}.framework/Versions/A/${FRAMEWORK_NAME}"
-LDFLAGS="${CFLAGS} -Wl,-headerpad_max_install_names -Wl,-install_name,${INSTALL_NAME}"
-DYLIB_PATH="$BUILD_DIR/macos-arm64/lib${FRAMEWORK_NAME}.dylib"
+GO_LDFLAGS="-s -w -X main.Version=${COPYCAT_VERSION}"
 
-echo "==> Building macOS (arm64) dynamic library..."
+HELPER_FINAL_BIN="$BUILD_DIR/bin/${HELPER_BIN_NAME}"
+echo "==> Building pure-Go ${HELPER_BIN_NAME} sidecar (macOS arm64, CGO_ENABLED=0)..."
 (
     cd "$GO_SRC_DIR"
-    CGO_ENABLED=1 \
-    GOOS=darwin \
-    GOARCH=arm64 \
-    CC="$CC_BIN" \
-    CGO_CFLAGS="$CFLAGS" \
-    CGO_LDFLAGS="$LDFLAGS" \
-    go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "$DYLIB_PATH" main.go
+    CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
+        go build -trimpath -ldflags="$GO_LDFLAGS" -o "$HELPER_FINAL_BIN" ./cmd/copycat
 )
+chmod 755 "$HELPER_FINAL_BIN"
 
-FRAMEWORK_DIR="$BUILD_DIR/macos-arm64/${FRAMEWORK_NAME}.framework"
+STUB_DYLIB="$BUILD_DIR/lib${FRAMEWORK_NAME}.dylib"
+echo "==> Building minimal ${FRAMEWORK_NAME} stub dylib (macOS arm64)..."
+"$CC_BIN" \
+    -dynamiclib \
+    -isysroot "$SDK_PATH" \
+    -arch arm64 \
+    "-mmacosx-version-min=${MACOS_MIN_VERSION}" \
+    -Wl,-headerpad_max_install_names \
+    -Wl,-install_name,"$INSTALL_NAME" \
+    -I "$INCLUDE_DIR" \
+    "$INCLUDE_DIR/${FRAMEWORK_NAME}.c" \
+    -o "$STUB_DYLIB"
+
+FRAMEWORK_DIR="$BUILD_DIR/${FRAMEWORK_NAME}.framework"
 VERSION_DIR="$FRAMEWORK_DIR/Versions/A"
 
 echo "==> Assembling ${FRAMEWORK_NAME}.framework..."
-mkdir -p "$VERSION_DIR/Headers" "$VERSION_DIR/Modules" "$VERSION_DIR/Resources"
+mkdir -p \
+    "$VERSION_DIR/Headers" \
+    "$VERSION_DIR/Helpers" \
+    "$VERSION_DIR/Modules" \
+    "$VERSION_DIR/Resources"
 
-cp "$DYLIB_PATH" "$VERSION_DIR/${FRAMEWORK_NAME}"
-cp "$INCLUDE_DIR/CCopycat.h" "$VERSION_DIR/Headers/CCopycat.h"
+cp "$STUB_DYLIB" "$VERSION_DIR/${FRAMEWORK_NAME}"
+cp "$INCLUDE_DIR/${FRAMEWORK_NAME}.h" "$VERSION_DIR/Headers/${FRAMEWORK_NAME}.h"
+cp "$HELPER_FINAL_BIN" "$VERSION_DIR/Helpers/${HELPER_BIN_NAME}"
+chmod 755 "$VERSION_DIR/Helpers/${HELPER_BIN_NAME}"
 
 cat > "$VERSION_DIR/Modules/module.modulemap" <<EOF
 framework module ${FRAMEWORK_NAME} {
@@ -100,7 +122,7 @@ cat > "$VERSION_DIR/Resources/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>2.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
@@ -112,10 +134,14 @@ EOF
 ln -sfn "A" "$FRAMEWORK_DIR/Versions/Current"
 ln -sfn "Versions/Current/${FRAMEWORK_NAME}" "$FRAMEWORK_DIR/${FRAMEWORK_NAME}"
 ln -sfn "Versions/Current/Headers" "$FRAMEWORK_DIR/Headers"
+ln -sfn "Versions/Current/Helpers" "$FRAMEWORK_DIR/Helpers"
 ln -sfn "Versions/Current/Modules" "$FRAMEWORK_DIR/Modules"
 ln -sfn "Versions/Current/Resources" "$FRAMEWORK_DIR/Resources"
 
 install_name_tool -id "$INSTALL_NAME" "$VERSION_DIR/${FRAMEWORK_NAME}"
+
+# Sign inside-out per Apple bundle rules: nested helper executable first, then framework bundle.
+codesign --force --sign - "$VERSION_DIR/Helpers/${HELPER_BIN_NAME}"
 codesign --force --sign - "$FRAMEWORK_DIR"
 
 echo "==> Creating ${FRAMEWORK_NAME}.xcframework..."

@@ -2,6 +2,7 @@ build/
 publish/
 .build/
 .swiftpm/
+src/Copycat/runtimes/
 
 *.h
 !src/copycat-swift/include/*.h

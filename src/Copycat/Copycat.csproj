@@ -4,33 +4,35 @@
         <TargetFramework>net8.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
-    
+
     <PropertyGroup>
         <IsAotCompatible>true</IsAotCompatible>
         <OutputPath>../../build/Copycat/$(Configuration)</OutputPath>
     </PropertyGroup>
-    
+
     <ItemGroup>
-        <None Include="runtimes/win-x64/native/copycat-go.dll"
+        <None Include="runtimes/win-x64/native/copycat.exe"
+              Condition="Exists('runtimes/win-x64/native/copycat.exe')"
               Pack="true"
-              PackagePath="runtimes/win-x64/native/" />
-        <None Include="runtimes/win-arm64/native/copycat-go.dll"
+              PackagePath="runtimes/win-x64/native/"
+              CopyToOutputDirectory="PreserveNewest" />
+        <None Include="runtimes/win-arm64/native/copycat.exe"
+              Condition="Exists('runtimes/win-arm64/native/copycat.exe')"
               Pack="true"
-              PackagePath="runtimes/win-arm64/native/" />
-        <None Update="runtimes/win-x64/native/copycat-go.dll">
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </None>
-        <None Update="runtimes/win-arm64/native/copycat-go.dll">
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </None>
+              PackagePath="runtimes/win-arm64/native/"
+              CopyToOutputDirectory="PreserveNewest" />
+        <None Include="runtimes/osx-arm64/native/copycat"
+              Condition="Exists('runtimes/osx-arm64/native/copycat')"
+              Pack="true"
+              PackagePath="runtimes/osx-arm64/native/"
+              CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
-    
+
     <PropertyGroup>
         <PackageId>ProjectCirrus.Copycat</PackageId>
         <Title>Copycat</Title>
-        <Version>1.0.0</Version>
+        <Version>2.0.0</Version>
         <Authors>Project Cirrus</Authors>
         <Product>Copycat</Product>
         <IncludeSymbols>true</IncludeSymbols>
@@ -38,7 +40,7 @@
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <PackageIcon>lib_icon.png</PackageIcon>
         <Description>
-            A NativeAOT-compatible .NET library for capturing specific network traffic using a Go-based MITM proxy server.
+            A NativeAOT-compatible cross-platform .NET library for capturing specific network traffic using a standalone Go MITM proxy sidecar.
         </Description>
         <Copyright>Copyright (c) Project Cirrus 2026</Copyright>
         <PackageProjectUrl>https://github.com/ProjectCirrus/Copycat</PackageProjectUrl>
@@ -50,5 +52,5 @@
     <ItemGroup>
         <None Include="../../assets/lib_icon.png" Pack="true" PackagePath="/" />
     </ItemGroup>
-    
+
 </Project>
