@@ -1,4 +1,4 @@
-name: Release (NuGet & Swift)
+name: Release (Sidecar, NuGet & Swift)
 
 on:
   push:
@@ -33,9 +33,9 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
-  build-nuget:
+  build-go:
     needs: prepare
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
@@ -46,30 +46,84 @@ jobs:
           go-version: '1.26.3'
           cache: true
 
-      - name: Configure Zig
-        uses: goto-bus-stop/setup-zig@v2.2.1
-
-      - name: Compile Go as DLL (win-x64)
+      - name: Vet and Test Go Sidecar
         working-directory: src/copycat-go
         run: |
-          mkdir -p ../Copycat/runtimes/win-x64/native
-          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../Copycat/runtimes/win-x64/native/copycat-go.dll main.go
-        env:
-          CGO_ENABLED: 1
-          GOOS: windows
-          GOARCH: amd64
+          go vet ./...
+          go test -race -timeout 60s ./...
 
-      - name: Compile Go as DLL (win-arm64)
+      - name: Cross-Compile Pure-Go Binaries (CGO_ENABLED=0)
         working-directory: src/copycat-go
-        run: |
-          mkdir -p ../Copycat/runtimes/win-arm64/native
-          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../Copycat/runtimes/win-arm64/native/copycat-go.dll main.go
         env:
-          CGO_ENABLED: 1
-          GOOS: windows
-          GOARCH: arm64
-          CC: "zig cc -target aarch64-windows-gnu"
-          CXX: "zig c++ -target aarch64-windows-gnu"
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p ../../artifacts/bin
+          LDFLAGS="-s -w -X main.Version=${VERSION}"
+
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -o ../../artifacts/bin/copycat-windows-amd64.exe ./cmd/copycat
+          GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o ../../artifacts/bin/copycat-windows-arm64.exe ./cmd/copycat
+          GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o ../../artifacts/bin/copycat-darwin-arm64      ./cmd/copycat
+          GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -o ../../artifacts/bin/copycat-linux-amd64       ./cmd/copycat
+          GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o ../../artifacts/bin/copycat-linux-arm64       ./cmd/copycat
+
+      - name: Generate Checksums and Stamped Bootstrap Scripts
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          (
+            cd artifacts/bin
+            sha256sum copycat-* > checksums.txt
+            cat checksums.txt
+          )
+
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
+
+          for name in ("run.ps1", "run.sh"):
+              src = Path("scripts") / name
+              text = src.read_text(encoding="utf-8")
+              text = text.replace("__COPYCAT_TAG__", tag).replace("__COPYCAT_REPO__", repo)
+              dst = Path("artifacts/bin") / name
+              dst.write_text(text, encoding="utf-8")
+          PY
+          chmod 755 artifacts/bin/run.sh
+
+      - name: Upload Go Sidecar Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-binaries
+          path: artifacts/bin/*
+
+  build-nuget:
+    needs: [ prepare, build-go ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Download Go Sidecar Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: go-binaries
+          path: downloaded-bin
+
+      - name: Stage Sidecar Binaries for NuGet
+        run: |
+          mkdir -p \
+            src/Copycat/runtimes/win-x64/native \
+            src/Copycat/runtimes/win-arm64/native \
+            src/Copycat/runtimes/osx-arm64/native
+
+          cp downloaded-bin/copycat-windows-amd64.exe src/Copycat/runtimes/win-x64/native/copycat.exe
+          cp downloaded-bin/copycat-windows-arm64.exe src/Copycat/runtimes/win-arm64/native/copycat.exe
+          cp downloaded-bin/copycat-darwin-arm64      src/Copycat/runtimes/osx-arm64/native/copycat
+          chmod 755 src/Copycat/runtimes/osx-arm64/native/copycat
 
       - name: Configure .NET
         uses: actions/setup-dotnet@v5
@@ -86,6 +140,26 @@ jobs:
           dotnet pack -c Release -o ../../artifacts \
             "-p:Version=${RELEASE_VERSION}" \
             "-p:RepositoryUrl=${REPO_URL}"
+
+      - name: Verify NuGet Package Contents
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+
+          pkgs = glob.glob("artifacts/*.nupkg")
+          assert len(pkgs) == 1, f"Expected 1 nupkg, found {pkgs}"
+          with zipfile.ZipFile(pkgs[0]) as zf:
+              names = set(zf.namelist())
+
+          required = {
+              "runtimes/win-x64/native/copycat.exe",
+              "runtimes/win-arm64/native/copycat.exe",
+              "runtimes/osx-arm64/native/copycat",
+          }
+          missing = required - names
+          assert not missing, f"Missing expected sidecar binaries in {pkgs[0]}: {missing}"
+          print("Verified sidecar binaries in NuGet package:", sorted(required))
+          PY
 
       - name: Upload NuGet Artifacts
         uses: actions/upload-artifact@v7
@@ -110,10 +184,12 @@ jobs:
           go-version: '1.26.3'
           cache: true
 
-      - name: Build CCopycat.xcframework (macOS arm64)
+      - name: Build CopycatHelper.xcframework (macOS arm64)
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           chmod +x scripts/build-xcframework.sh
-          ./scripts/build-xcframework.sh --zip
+          ./scripts/build-xcframework.sh --zip --version "${VERSION}"
 
       - name: Run Swift Package Tests
         env:
@@ -123,9 +199,9 @@ jobs:
       - name: Compute SwiftPM Checksum
         id: checksum
         run: |
-          CHECKSUM="$(swift package compute-checksum artifacts/CCopycat.xcframework.zip)"
+          CHECKSUM="$(swift package compute-checksum artifacts/CopycatHelper.xcframework.zip)"
           echo "value=${CHECKSUM}" >> "$GITHUB_OUTPUT"
-          echo "$CHECKSUM" > artifacts/CCopycat.xcframework.zip.checksum
+          echo "$CHECKSUM" > artifacts/CopycatHelper.xcframework.zip.checksum
           echo "SwiftPM checksum: ${CHECKSUM}"
 
       - name: Upload Swift Artifacts
@@ -133,17 +209,23 @@ jobs:
         with:
           name: swift-artifacts
           path: |
-            artifacts/CCopycat.xcframework.zip
-            artifacts/CCopycat.xcframework.zip.checksum
+            artifacts/CopycatHelper.xcframework.zip
+            artifacts/CopycatHelper.xcframework.zip.checksum
 
   release:
-    needs: [ prepare, build-nuget, build-swift ]
+    needs: [ prepare, build-go, build-nuget, build-swift ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      - name: Download Go Sidecar Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: go-binaries
+          path: release-artifacts
 
       - name: Download NuGet Artifacts
         uses: actions/download-artifact@v7
@@ -173,7 +255,7 @@ jobs:
           checksum = os.environ["CHECKSUM"]
           repo = os.environ["REPO"]
 
-          url = f"https://github.com/{repo}/releases/download/{tag}/CCopycat.xcframework.zip"
+          url = f"https://github.com/{repo}/releases/download/{tag}/CopycatHelper.xcframework.zip"
 
           pkg = Path("Package.swift")
           pkg_text = pkg.read_text(encoding="utf-8")
@@ -235,22 +317,47 @@ jobs:
           NOTES=$(cat <<EOF
           ## Copycat ${TAG}
 
+          ### Standalone CLI / UWP One-Liner (PowerShell)
+          \`\`\`powershell
+          & ([scriptblock]::Create((irm https://github.com/${REPO}/releases/download/${TAG}/run.ps1))) handoff --uri "cirrus://copycat/callback" --code <pairing-code>
+          \`\`\`
+
           ### Swift Package Manager (macOS arm64)
           \`\`\`swift
           .package(url: "https://github.com/${REPO}.git", from: "${VERSION}")
           \`\`\`
-          - \`CCopycat.xcframework.zip\` SHA256 checksum: \`${CHECKSUM}\`
+          - \`CopycatHelper.xcframework.zip\` SHA256 checksum: \`${CHECKSUM}\`
 
-          ### .NET NuGet
+          ### .NET NuGet (win-x64, win-arm64, osx-arm64)
           - Package: \`ProjectCirrus.Copycat\` \`${VERSION}\` (\`.nupkg\` & \`.snupkg\` attached below)
+
+          ### Standalone Binaries
+          - \`copycat-windows-amd64.exe\`, \`copycat-windows-arm64.exe\`
+          - \`copycat-darwin-arm64\`
+          - \`copycat-linux-amd64\`, \`copycat-linux-arm64\`
+          - \`checksums.txt\`, \`run.ps1\`, \`run.sh\`
           EOF
           )
 
+          ASSETS=(
+            release-artifacts/CopycatHelper.xcframework.zip
+            release-artifacts/copycat-windows-amd64.exe
+            release-artifacts/copycat-windows-arm64.exe
+            release-artifacts/copycat-darwin-arm64
+            release-artifacts/copycat-linux-amd64
+            release-artifacts/copycat-linux-arm64
+            release-artifacts/checksums.txt
+            release-artifacts/run.ps1
+            release-artifacts/run.sh
+            release-artifacts/*.nupkg
+            release-artifacts/*.snupkg
+          )
+
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-artifacts/CCopycat.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --clobber
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
             gh release edit "${TAG}" --notes "${NOTES}"
           else
-            RELEASE_ARGS=("${TAG}" release-artifacts/CCopycat.xcframework.zip release-artifacts/*.nupkg release-artifacts/*.snupkg --title "${TAG}" --notes "${NOTES}")
+            RELEASE_ARGS=("${TAG}" "${ASSETS[@]}" --title "${TAG}" --notes "${NOTES}")
             if [[ "$PRERELEASE" == "true" ]]; then
               RELEASE_ARGS+=(--prerelease)
             fi
